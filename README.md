@@ -11,13 +11,14 @@ Rememberme 是一个面向 Agent 的记忆服务，基于 Java 17、Spring Boot�
 ```mermaid
 ---
 config:
-  flowchart: { nodeSpacing: 28, rankSpacing: 24, padding: 10 }
+  htmlLabels: false
+  flowchart: { htmlLabels: false, nodeSpacing: 28, rankSpacing: 24, padding: 16 }
 ---
 flowchart TB
     accTitle: 两层记忆在一轮 Agent 调用中的位置
     A["Agent 推理前请求上下文"] --> C["Rememberme 并行读取"]
-    C --> S["短期窗口<br/>同一会话的近期原文与摘要"]
-    C --> L["长期召回<br/>与当前问题相关的用户记忆和 Agent 记忆"]
+    C --> S["短期窗口<br/>本会话的原文与摘要"]
+    C --> L["长期召回<br/>相关用户记忆与 Agent 记忆"]
     S --> M["Agent 组装上下文并调用模型"]
     L --> M
     M --> W["推理完成后写回消息"]
@@ -61,11 +62,11 @@ sequenceDiagram
 
     A->>S: /messages 写入有序消息
     S->>M: 锁定会话，分配递增序号
-    S->>M: 写入原始消息并更新会话进度
+    S->>M: 写入原文，更新会话进度
     M-->>S: 提交事务
-    S->>R: Lua 检查修订号并追加近期列表
+    S->>R: Lua 校验修订号，追加近期消息
     alt 序号可连续追加
-        R-->>S: 保留最近 200 条，刷新 7 天 TTL
+        R-->>S: 保留最近 200 条，续期 7 天
     else 缓存存在缺口
         R-->>S: 清除旧列表，等待读取时回源
     else 更新已过时
@@ -85,19 +86,20 @@ Redis 维护最近最多 **200 条原文**，同会话相邻的更新才能直�
 ```mermaid
 ---
 config:
-  flowchart: { nodeSpacing: 28, rankSpacing: 24, padding: 10 }
+  htmlLabels: false
+  flowchart: { htmlLabels: false, nodeSpacing: 28, rankSpacing: 24, padding: 16 }
 ---
 flowchart TB
     accTitle: 短期窗口读取、回源与 token 裁剪
     A["按会话读取 Redis"] --> B{"缓存有效？"}
-    B -->|是| E["按时间排列，检查工具配对<br/>估算消息的 token 数"]
+    B -->|是| E["按序号排列消息<br/>校验工具配对<br/>估算 token 数"]
     B -->|缺失或异常| D["从 MySQL 读最近 200 条<br/>尝试回填 Redis"]
     D --> E
     E --> F{"超过历史预算？"}
     F -->|否| G["返回可用消息<br/>summary 为空"]
-    F -->|是| H["预留 2,000 tokens 给摘要<br/>从最新向前选取连续消息"]
-    H --> I["重新配对工具消息<br/>从缓存或 MySQL 读摘要"]
-    I --> J["返回近期原文和可用摘要"]
+    F -->|是| H["给摘要预留 2,000 tokens<br/>从最新向前选连续消息"]
+    H --> I["再次校验工具配对<br/>从 Redis 或 MySQL 读摘要"]
+    I --> J["返回近期原文与可用摘要"]
 
     classDef output fill:#e8f2ff,stroke:#527ba9,color:#163452
     classDef store fill:#e8f5ed,stroke:#487d61,color:#183d2c
@@ -119,12 +121,13 @@ flowchart TB
 ```mermaid
 ---
 config:
-  flowchart: { nodeSpacing: 28, rankSpacing: 24, padding: 10 }
+  htmlLabels: false
+  flowchart: { htmlLabels: false, nodeSpacing: 28, rankSpacing: 24, padding: 16 }
 ---
 flowchart TB
     accTitle: 同会话摘要的后台滚动更新
-    Q["模型已配置<br/>尚未覆盖的消息达到 20 条"] --> S["后台领取摘要任务<br/>记录本次处理的消息上界"]
-    S --> M["读取上一版摘要<br/>读取上次覆盖序号之后的消息"]
+    Q["已配置模型<br/>未覆盖消息达 20 条"] --> S["领取摘要任务<br/>记录消息序号上界"]
+    S --> M["读取上一版摘要<br/>读取上次覆盖后的消息"]
     M --> L["输入最多 12,000 tokens<br/>输出最多 2,000 tokens"]
     L --> DB[("MySQL 条件更新<br/>保存摘要与实际覆盖序号")]
     DB --> R[("Redis 缓存摘要 1 小时")]
@@ -144,7 +147,8 @@ flowchart TB
 ```mermaid
 ---
 config:
-  flowchart: { nodeSpacing: 28, rankSpacing: 24, padding: 10 }
+  htmlLabels: false
+  flowchart: { htmlLabels: false, nodeSpacing: 28, rankSpacing: 24, padding: 16 }
 ---
 flowchart TB
     accTitle: 长期记忆从触发、提取到提交进度
@@ -152,10 +156,10 @@ flowchart TB
     B["累计 10 个新完成轮次"] --> Q
     I["空闲 10 分钟<br/>且无活跃的 /turn"] --> Q
     Q --> C["已启用且有增量<br/>从 MySQL 领取会话任务"]
-    C -->|无写入计划| S["读取快照内的会话记录<br/>确定本次增量"]
-    C -->|恢复 MemOS 写入计划| P
+    C -->|无写入计划| S["读取会话快照<br/>确定本次增量"]
+    C -->|恢复 MemOS 计划| P
     S --> J["模型或规则提取长期信息"]
-    J --> F["检查候选文本并按 USER 或 AGENT 分组"]
+    J --> F["检查候选文本<br/>按 USER 或 AGENT 分组"]
     F --> P["Provider 写入或处理纠正"]
     P --> K{"本批处理有失败？"}
     K -->|无失败| A["推进会话已处理序号和轮数"]
@@ -183,19 +187,20 @@ flowchart TB
 ```mermaid
 ---
 config:
-  flowchart: { nodeSpacing: 28, rankSpacing: 24, padding: 10 }
+  htmlLabels: false
+  flowchart: { htmlLabels: false, nodeSpacing: 28, rankSpacing: 24, padding: 16 }
 ---
 flowchart TB
     accTitle: Provider 的去重、替换和确认策略
     A["按作用域归组的候选"] --> B{"当前 Provider"}
-    B -->|MYSQL 或 MEM0| C["批内去重，检索同作用域已有记忆"]
+    B -->|MYSQL 或 MEM0| C["批内去重<br/>检索同作用域已有记忆"]
     C --> D{"与现有内容的关系"}
     D -->|相同或判定跳过| E["跳过候选"]
     D -->|新增或替换| F["先新增并确认"]
-    F --> G["替换时再删除被取代的旧条目"]
+    F --> G["替换时再删除旧条目"]
     B -->|MEMOS| H["生成并持久化写入计划"]
-    H --> I["按 Cube 分批新增<br/>用 feedback 处理显式纠正"]
-    I --> J["收到确认后标记当前步骤完成"]
+    H --> I["按 Cube 分批新增<br/>显式纠正走 feedback"]
+    I --> J["收到确认，标记步骤完成"]
     J --> K["重试时恢复同一计划<br/>跳过已确认步骤"]
 
     classDef long fill:#f0eaff,stroke:#8564b0,color:#372054
@@ -221,15 +226,16 @@ Provider 适配器位于 [longterm/](src/memory/longterm/)。
 ```mermaid
 ---
 config:
-  flowchart: { nodeSpacing: 28, rankSpacing: 24, padding: 10 }
+  htmlLabels: false
+  flowchart: { htmlLabels: false, nodeSpacing: 28, rankSpacing: 24, padding: 16 }
 ---
 flowchart TB
     accTitle: 长期记忆的双作用域召回与预算分配
     A["当前输入与租户、用户、Agent"] --> B{"启用且有查询？"}
     B -->|否| X["返回空的长期记忆"]
-    B -->|是| P["使用当前 Agent 设置指定的 Provider<br/>检索 USER 和 AGENT 作用域"]
+    B -->|是| P["选择 Agent 配置的 Provider<br/>检索 USER 和 AGENT"]
     P -->|检索异常| X
-    P -->|召回成功| F["过滤空文本与低分结果<br/>按设置过滤敏感文本，按相关度排序"]
+    P -->|召回成功| F["过滤空文本和低分结果<br/>按设置过滤敏感文本<br/>按相关度排序"]
     F --> U["先组装 userProfile<br/>最多 2,400 tokens"]
     U --> V["组装 agentMemory<br/>使用总预算剩余空间"]
     V --> R["返回两个独立字段<br/>合计最多 4,000 tokens"]
@@ -261,10 +267,10 @@ sequenceDiagram
     Note over U,R: review-1 延续同一会话
     U->>A: 第二份也按刚才的标准评估
     A->>R: /context，携带当前问题
-    R-->>A: 近期消息中的方案 B 和评审标准
-    A->>M: 注入上下文，调用模型与评审工具
+    R-->>A: 近期消息含方案 B 和评审标准
+    A->>M: 传入上下文，调用模型与工具
     M-->>A: 工具结果与最终回复
-    A->>R: /messages，按实际执行顺序回写
+    A->>R: /messages，按执行顺序回写
     A-->>U: 给出方案 B 的评审
     A->>R: /end，登记后台整理
     R-->>A: 202 Accepted
@@ -273,8 +279,8 @@ sequenceDiagram
     Note over U,R: review-2 开启新会话
     U->>A: 对比这两份候选方案
     A->>R: /context，使用新 session
-    R-->>A: 空的短期窗口和相关的长期记忆
-    A->>M: 用此次输入、表格偏好和评审约定生成结果
+    R-->>A: 空的短期窗口，召回相关长期记忆
+    A->>M: 使用当前输入、偏好和评审约定
     M-->>A: 约束、对比表格与推荐
     A->>R: /messages，写入新会话
     A-->>U: 返回评审结果
