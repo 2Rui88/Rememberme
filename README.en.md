@@ -1,6 +1,9 @@
-# Rememberme
+<h1 align="center">Rememberme</h1>
 
-[中文](README.md) · English
+<p align="center">
+  <a href="README.en.md"><img src="docs/badges/readme-en.svg" alt="English (current language)"></a>
+  <a href="README.md"><img src="docs/badges/readme-zh-cn.svg" alt="简体中文"></a>
+</p>
 
 Rememberme gives agents two layers of memory. Short-term memory keeps the current conversation on track. Long-term memory carries user preferences, facts, and workflows into later sessions.
 

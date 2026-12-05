@@ -1,6 +1,9 @@
-# Rememberme
+<h1 align="center">Rememberme</h1>
 
-中文 · [English](README.en.md)
+<p align="center">
+  <a href="README.en.md"><img src="docs/badges/readme-en.svg" alt="English"></a>
+  <a href="README.md"><img src="docs/badges/readme-zh-cn.svg" alt="简体中文（当前语言）"></a>
+</p>
 
 Rememberme 为 Agent 提供两层记忆。短期记忆保留当前会话的对话进度，长期记忆让用户偏好、事实和工作流程在后续会话中继续发挥作用。
 
