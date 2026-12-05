@@ -2,34 +2,11 @@
 
 Rememberme 为 Agent 提供两层记忆。短期记忆保留当前会话的对话进度，长期记忆让用户偏好、事实和工作流程在后续会话中继续发挥作用。
 
-[短期记忆](#短期记忆) · [长期记忆](#长期记忆) · [整体链路与 Agent 接入](#整体链路与-agent-接入) · [快速开始](#快速开始)
+[短期记忆](#短期记忆) · [长期记忆](#长期记忆) · [Agent 接入](#agent-接入) · [快速开始](#快速开始)
 
 ## 短期记忆
 
 **目标是接着当前对话做事。** 当用户说「第二份也按刚才的标准评估」，Agent 需要知道「第二份」指哪份方案、先前定了哪些标准。Rememberme 用 `tenant / user / agent / session` 隔离会话，返回 `shortTerm.messages` 和 `shortTerm.summary`。
-
-```mermaid
----
-config:
-  htmlLabels: false
-  flowchart: { htmlLabels: false, nodeSpacing: 24, rankSpacing: 26, padding: 14, wrappingWidth: 176 }
----
-flowchart TB
-    accTitle: 短期记忆的写入、读取与滚动摘要
-    Write["本轮对话消息"] --> Records[("MySQL 原文与序号")]
-    Records -->|提交后更新| Cache[("Redis 近期窗口<br/>最多 200 条")]
-    Records -. 达到摘要条件 .-> Summary["后台滚动摘要<br/>保存摘要和覆盖序号"]
-    Read["下轮读取同一会话"] --> Recent["获取近期原文<br/>Redis 优先，MySQL 回源"]
-    Cache --> Recent
-    Recent --> Window["对齐工具消息<br/>按 token 预算选取原文"]
-    Window --> Context["shortTerm<br/>近期原文与可用摘要"]
-    Summary -->|超预算时加入| Context
-
-    classDef data fill:#e7f4ed,stroke:#52816b,color:#193b2c
-    classDef short fill:#e8f1ff,stroke:#537aaa,color:#193959
-    class Records,Cache data
-    class Summary,Window,Context short
-```
 
 ### 原文怎么保存
 
@@ -52,29 +29,6 @@ flowchart TB
 ## 长期记忆
 
 **目标是让值得复用的信息进入下一次相关对话。** 后台从会话原文提取单独的记忆条目，并随当前问题按相关度召回。每条候选都归入一个作用域。
-
-```mermaid
----
-config:
-  htmlLabels: false
-  flowchart: { htmlLabels: false, nodeSpacing: 24, rankSpacing: 26, padding: 14, wrappingWidth: 176 }
----
-flowchart TB
-    accTitle: 长期记忆的异步提取、持久化与推理前召回
-    Trigger["后台触发<br/>会话结束、轮数或空闲"] --> Delta["读取待处理的会话消息"]
-    Delta --> Extract["模型或规则提取候选<br/>按作用域去重与纠正"]
-    Extract --> Store[("长期记忆 Provider<br/>USER 和 AGENT")]
-    Store -->|批次成功| Progress["推进处理进度<br/>memory_through"]
-    Query["推理前传入当前问题"] --> Search["按两个作用域检索"]
-    Store --> Search
-    Search --> Limit["筛选并按相关度排序<br/>分配 4,000 tokens"]
-    Limit --> Context["longTerm<br/>userProfile<br/>agentMemory"]
-
-    classDef data fill:#e7f4ed,stroke:#52816b,color:#193b2c
-    classDef long fill:#f1eaff,stroke:#8463aa,color:#402658
-    class Store data
-    class Extract,Limit,Context long
-```
 
 | 作用域 | 共享范围 | 记忆示例 |
 | --- | --- | --- |
@@ -103,41 +57,24 @@ flowchart TB
 
 两类结果合计最多 **4,000 tokens**。用户记忆先组装为 `longTerm.userProfile`，上限 **2,400 tokens**，Agent 记忆 `longTerm.agentMemory` 使用剩余空间。例如用户记忆占 1,800 tokens，Agent 记忆可用 2,200。长期记忆关闭或 Provider 查询异常时，长期字段为空，本轮仍可使用短期窗口。 [召回与预算](src/memory/longterm/LongMemory.java)
 
-## 整体链路与 Agent 接入
+## Agent 接入
 
 已有模型和工具链的 Agent，可以在推理前读取上下文，在推理后按顺序写回消息。读取侧并行获取短期和长期记忆，再由 Agent 把它们作为背景资料放进提示词，保留系统指令与当前用户请求的优先级。
 
 ```mermaid
 ---
 config:
-  htmlLabels: false
-  flowchart: { htmlLabels: false, nodeSpacing: 24, rankSpacing: 26, padding: 14, wrappingWidth: 176 }
+  sequence: { actorMargin: 28, width: 120, messageMargin: 24, mirrorActors: false }
 ---
-flowchart TB
-    accTitle: 短期与长期记忆在 Agent 请求中的完整链路
-    Input["当前用户问题"] --> Read["POST /context<br/>并行读取两种记忆"]
-    Read --> Short["短期记忆<br/>同会话原文与摘要"]
-    Read --> Long["长期记忆<br/>用户与 Agent 记忆"]
-    Short --> Run["Agent 组装提示词<br/>调用模型和工具"]
-    Long --> Run
-    Run --> Write["POST /messages<br/>写回本轮消息"]
-    Write --> Records[("MySQL 会话原文")]
-    Records --> Cache["更新 Redis 窗口"]
-    Records -. 后台 .-> Summary["滚动更新会话摘要"]
-    Records -. 后台 .-> Store["提取并写入长期条目"]
-    Cache --> Next["供同会话下一轮读取"]
-    Summary --> Next
-    Store --> Recall["供后续相关请求召回"]
-
-    classDef data fill:#e7f4ed,stroke:#52816b,color:#193b2c
-    classDef short fill:#e8f1ff,stroke:#537aaa,color:#193959
-    classDef long fill:#f1eaff,stroke:#8463aa,color:#402658
-    class Records data
-    class Short,Cache,Summary,Next short
-    class Long,Store,Recall long
+sequenceDiagram
+    accTitle: Agent 读取上下文、执行任务与写回消息
+    participant A as Agent
+    participant R as Rememberme
+    A->>R: /context 传入当前问题
+    R-->>A: 短期窗口与长期召回
+    A->>A: 调用模型，执行所需工具
+    A->>R: /messages 写回本轮消息
 ```
-
-图中实线表示请求内读写和记忆的使用方向，虚线标出后台处理。前台与后台的划分参考了得物技术的文章，节点和调用顺序按 Rememberme 的实现绘制。 [得物技术文章（转载）](https://www.aixq.cc/65483.html)
 
 | POST 路径 | 请求与结果 |
 | --- | --- |
